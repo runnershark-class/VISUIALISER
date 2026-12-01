@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Mini Sonic Visualiser</title>
+<style>
+  body { margin: 0; background: #111; color: #eee; font-family: sans-serif; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+  header { padding: 8px 12px; background: #1e1e1e; display: flex; gap: 10px; align-items: center; border-bottom: 1px solid #333; }
+  button, input { background: #333; color: #fff; border: 1px solid #555; padding: 5px 10px; border-radius: 4px; cursor: pointer; }
+  canvas { width: 100%; display: block; }
+  #wave { height: 20%; border-bottom: 1px solid #333; background: #0a0a0a; }
+  #spec { height: 80%; background: #000; }
+</style>
+</head>
+<body>
+<header>
+  <button id="micBtn">🎤 Mic</button>
+  <input type="file" id="fileInput" accept="audio/*">
+  <audio id="player" controls style="height:28px; display:none;"></audio>
+</header>
+<canvas id="wave"></canvas>
+<canvas id="spec"></canvas>
+
+<script>
+const waveC = document.getElementById('wave'), wCtx = waveC.getContext('2d');
+const specC = document.getElementById('spec'), sCtx = specC.getContext('2d');
+const player = document.getElementById('player');
+let ctx, analyser, srcNode, dataFreq, dataTime, running = false;
+
+function resize() {
+  waveC.width = specC.width = window.innerWidth;
+  waveC.height = waveC.clientHeight;
+  specC.height = specC.clientHeight;
+}
+window.onresize = resize; resize();
+
+function initAudio() {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 4096; // High frequency resolution (930 bins under 10kHz)
+    analyser.smoothingTimeConstant = 0;
+    analyser.minDecibels = -95;
+    analyser.maxDecibels = -25;
+    dataFreq = new Uint8Array(analyser.frequencyBinCount);
+    dataTime = new Uint8Array(analyser.fftSize);
+  }
+  if (ctx.state === 'suspended') ctx.resume();
+}
+
+document.getElementById('micBtn').onclick = async () => {
+  initAudio();
+  player.pause(); player.style.display = 'none';
+  if (srcNode) srcNode.disconnect();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  srcNode = ctx.createMediaStreamSource(stream);
+  srcNode.connect(analyser);
+  if (!running) { running = true; draw(); }
+};
+
+document.getElementById('fileInput').onchange = (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  initAudio();
+  player.src = URL.createObjectURL(file);
+  player.style.display = 'inline-block';
+  player.play();
+  if (!player._connected) {
+    const mediaSrc = ctx.createMediaElementSource(player);
+    mediaSrc.connect(analyser);
+    analyser.connect(ctx.destination);
+    player._connected = true;
+  }
+  if (!running) { running = true; draw(); }
+};
+
+function draw() {
+  requestAnimationFrame(draw);
+  const w = waveC.width, wh = waveC.height, sh = specC.height;
+
+  analyser.getByteTimeDomainData(dataTime);
+  wCtx.fillStyle = '#0a0a0a';
+  wCtx.fillRect(0, 0, w, wh);
+  wCtx.strokeStyle = '#00ff88';
+  wCtx.lineWidth = 1.5;
+  wCtx.beginPath();
+  for (let i = 0; i < dataTime.length; i++) {
+    const x = (i / dataTime.length) * w;
+    const y = (dataTime[i] / 255) * wh;
+    i === 0 ? wCtx.moveTo(x, y) : wCtx.lineTo(x, y);
+  }
+  wCtx.stroke();
+
+  analyser.getByteFrequencyData(dataFreq);
+  sCtx.drawImage(specC, -2, 0);
+  // Lock ceiling to exact 10,000 Hz regardless of device sample rate
+  const maxBin = Math.min(dataFreq.length, Math.floor((10000 / (ctx.sampleRate / 2)) * dataFreq.length));
+  for (let i = 0; i < maxBin; i++) {
+    const val = dataFreq[i];
+    const y = sh - (i / maxBin) * sh;
+    const h = Math.ceil(sh / maxBin);
+    sCtx.fillStyle = val < 15 ? '#000' : `hsl(${280 - (val / 255) * 280}, 100%, ${(val / 255) * 65}%)`;
+    sCtx.fillRect(w - 2, y - h, 2, h);
+  }
+}
+</script>
+</body>
+</html>
